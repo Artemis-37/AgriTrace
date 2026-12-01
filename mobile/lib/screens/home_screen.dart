@@ -142,7 +142,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (_canCreate) _HomeButton(Icons.add_shopping_cart, 'Acheter du produit', () => _open(const NewDeclarationScreen(), sync: true)),
       if (_canHistory) _HomeButton(Icons.history, 'Historique des achats', () => _open(const HistoryScreen())),
       if (_canConvoy) _HomeButton(Icons.local_shipping_outlined, 'Déclarer un connaissement', () => _open(const NewConvoyScreen(), sync: true)),
-      if (_canConvoy) _HomeButton(Icons.route_outlined, 'Historique des connaissements', () => _open(const ConvoyHistoryScreen())),
+      if (_canConvoy) _HomeButton(Icons.route_outlined, 'Historique des chargements', () => _open(const ConvoyHistoryScreen())),
       if (_canConvoy) _HomeButton(Icons.inventory_2_outlined, 'Mon stock', () => _open(const MyStockScreen())),
       if (_canFiche) _HomeButton(Icons.receipt_long_outlined, 'Ma fiche de compte', () => _open(const FicheScreen())),
       if (_canSurvey || _canProducer) _HomeButton(Icons.fact_check_outlined, 'Producteurs et enquêtes', () => _open(const ProducersScreen())),
