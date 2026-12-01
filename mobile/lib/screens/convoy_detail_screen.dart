@@ -60,14 +60,14 @@ class ConvoyDetailScreen extends StatelessWidget {
               const Positioned(right: 0, top: 0, child: CircleAvatar(radius: 22, backgroundColor: Color(0xFF3F7F12), child: Icon(Icons.local_shipping_outlined, color: Colors.white))),
             ]),
           ),
-          if (row.local && '${c['idempotency_key']}'.startsWith('convoy-') && const ['pending', 'to_verify'].contains('${c['local_status']}'))
+          if (row.local && '${c['idempotency_key']}'.startsWith('convoy-') && const ['pending', 'to_verify', 'to_correct', 'rejected'].contains('${c['local_status']}'))
             Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), child: FilledButton.icon(
               onPressed: () async {
                 final nav = Navigator.of(context);
                 await nav.push(MaterialPageRoute(builder: (_) => NewConvoyScreen(editKey: '${c['idempotency_key']}')));
                 if (nav.mounted) nav.pop();                      // retour à la liste, relue avec la correction
               },
-              icon: const Icon(Icons.edit_outlined), label: const Text('Modifier avant l\'envoi'))),
+              icon: const Icon(Icons.edit_outlined), label: Text(const ['to_correct', 'rejected'].contains('${c['local_status']}') ? 'Corriger puis renvoyer' : 'Modifier avant l\'envoi'))),
           if (row.weighed) _weighing() else _noWeighing(),
           if (!row.local) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: _Purchases(convoyId: '${c['id']}')),
         ])),

@@ -263,14 +263,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Touche sur un achat non envoyé : il se rouvre pour être vérifié avant la synchronisation.
   Future<void> _reopen(String? id) async {
     if (await services.repo.editableConvoy(id) != null) { await _open(NewConvoyScreen(editKey: id), sync: false); return; }
-    if (!await services.repo.isEditableDeclaration(id)) return;
+    if (!await services.repo.isEditableDeclaration(id)) {
+      if (id != null && mounted && !(await services.repo.isLocalDeclaration(id))) return;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cet élément est déjà enregistré par le serveur (par exemple un n° de reçu déjà utilisé) : la correction se fait par la coopérative, sur le logiciel Windows.')));
+      return;
+    }
     await _open(NewDeclarationScreen(editId: id), sync: true);
   }
 
   Widget _pendingRow(({String label, String detail, String state, String? error, String? entity}) it) {
     final bad = const {'to_correct', 'rejected', 'conflict', 'to_verify'}.contains(it.state);
     final verify = it.state == 'to_verify';
-    final editable = (it.state == 'pending' || verify) && (it.label == 'Achat' || it.label == 'Connaissement');
+    final editable = const ['pending', 'to_verify', 'to_correct', 'rejected'].contains(it.state) && (it.label == 'Achat' || it.label == 'Connaissement');
     return InkWell(onTap: () => _reopen(it.entity), child: Container(
       margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
       decoration: BoxDecoration(color: Colors.white, border: Border.all(color: const Color(0xFFDDDDDD))),
@@ -279,10 +283,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Text(it.label, style: const TextStyle(fontSize: 17)),
           if (it.detail.isNotEmpty) Text(it.detail.toUpperCase(), style: const TextStyle(color: Colors.black54, fontSize: 15)),
           if (verify) Text('À vérifier avant l\'envoi : ${it.error ?? ''} Touchez pour rouvrir l\'achat.', style: TextStyle(color: Colors.orange.shade900, fontSize: 13))
-          else if (bad) Text(it.error == null || it.error!.isEmpty ? 'À corriger' : 'À corriger : ${it.error}', style: TextStyle(color: Colors.red.shade700, fontSize: 13))
+          else if (bad) Text('${it.error == null || it.error!.isEmpty ? 'À corriger' : 'À corriger : ${it.error}'}${editable ? ' — touchez pour corriger puis renvoyer' : ''}', style: TextStyle(color: Colors.red.shade700, fontSize: 13))
           else if (editable) const Text('Touchez pour modifier avant l\'envoi', style: TextStyle(color: Colors.black45, fontSize: 12)),
         ])),
-        if (editable && !verify) IconButton(onPressed: () => _reopen(it.entity), tooltip: 'Modifier avant l\'envoi', iconSize: 28, icon: const Icon(Icons.edit_outlined, color: Colors.black54)),
+        if (editable && !verify && !bad) IconButton(onPressed: () => _reopen(it.entity), tooltip: 'Modifier avant l\'envoi', iconSize: 28, icon: const Icon(Icons.edit_outlined, color: Colors.black54)),
         Container(width: 1, height: 54, color: const Color(0xFFDDDDDD)),
         verify
             ? IconButton(onPressed: () => _reopen(it.entity), tooltip: 'Vérifier cet achat', iconSize: 34, icon: Icon(Icons.edit_note, color: Colors.orange.shade900))
@@ -303,7 +307,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (d['purchase_receipt_no'] != null) 'Reçu ${d['purchase_receipt_no']}${d['receipt_conflict'] == 1 ? ' (numéro déjà utilisé — à résoudre)' : ''}',
       if (amount != null) 'Montant ${double.parse(amount).toStringAsFixed(0)} ${d['currency'] ?? ''}',
     ].join('  •  ');
-    return InkWell(onTap: ls == 'pending' || ls == 'local_only' ? () => _reopen(d['id'] as String) : null, child: Container(
+    return InkWell(onTap: ls == 'pending' || ls == 'local_only' || ls == 'error' ? () => _reopen(d['id'] as String) : null, child: Container(
       margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
       decoration: BoxDecoration(color: Colors.white, border: Border.all(color: const Color(0xFFDDDDDD))),
       child: Row(children: [
@@ -311,7 +315,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Text('${d['producer_name'] ?? 'Producteur'}', style: const TextStyle(fontSize: 17)),
           Text('${fmtQty(d['quantity'])} ${d['unit']}'.toUpperCase(), style: const TextStyle(color: Colors.black54, fontSize: 15)),
           Text(info, style: const TextStyle(color: Colors.black54, fontSize: 13)),
-          if (bad) Text(d['local_error'] == null || '${d['local_error']}'.isEmpty ? 'À corriger' : 'À corriger : ${d['local_error']}', style: TextStyle(color: Colors.red.shade700, fontSize: 13))
+          if (bad) Text('${d['local_error'] == null || '${d['local_error']}'.isEmpty ? 'À corriger' : 'À corriger : ${d['local_error']}'} — touchez pour corriger puis renvoyer', style: TextStyle(color: Colors.red.shade700, fontSize: 13))
           else if (ls == 'pending' || ls == 'local_only') const Text('Touchez pour modifier avant l\'envoi', style: TextStyle(color: Colors.black45, fontSize: 12)),
         ])),
         if (ls == 'pending' || ls == 'local_only') IconButton(onPressed: () => _reopen(d['id'] as String), tooltip: 'Modifier avant l\'envoi', iconSize: 28, icon: const Icon(Icons.edit_outlined, color: Colors.black54)),

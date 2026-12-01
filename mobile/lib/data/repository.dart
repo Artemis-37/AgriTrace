@@ -133,11 +133,16 @@ class Repository {
   /// Achat encore sur l'appareil, pas encore confirmé par le serveur : le délégué peut le rouvrir, le vérifier et le corriger.
   Future<bool> isEditableDeclaration(String? id) async {
     if (id == null) return false;
-    final d = await db.raw.query('declarations', where: "id = ? AND local_state IN ('pending','local_only')", whereArgs: [id]);
+    final d = await db.raw.query('declarations', where: "id = ? AND local_state IN ('pending','local_only','error')", whereArgs: [id]);
     if (d.isEmpty) return false;
-    final o = await db.raw.query('outbox', where: "entity_id = ? AND op_type = 'purchase_declaration.create' AND status IN ('pending','to_verify')", whereArgs: [id]);
+    // En attente d'envoi, retenu pour vérification, ou refusé par le serveur AVANT toute création (contenu à corriger, permission) :
+    // le serveur n'a rien gardé, l'achat peut être corrigé puis renvoyé. Un achat déjà enregistré par le serveur (conflit de n° de reçu) ne l'est pas.
+    final o = await db.raw.query('outbox', where: "entity_id = ? AND op_type = 'purchase_declaration.create' AND status IN ('pending','to_verify','to_correct','rejected')", whereArgs: [id]);
     return o.isNotEmpty;
   }
+
+  /// L'achat existe sur cet appareil (même s'il n'est plus modifiable).
+  Future<bool> isLocalDeclaration(String id) async => (await db.raw.query('declarations', columns: ['id'], where: 'id = ?', whereArgs: [id])).isNotEmpty;
 
   Future<Map<String, Object?>?> localDeclaration(String id) async {
     final r = await db.raw.query('declarations', where: 'id = ?', whereArgs: [id]);
@@ -162,12 +167,19 @@ class Repository {
       }, where: 'id = ?', whereArgs: [id]);
       final create = await txn.query('outbox', where: "entity_id = ? AND op_type = 'purchase_declaration.create'", whereArgs: [id]);
       final old = jsonDecode(create.first['payload'] as String) as Map<String, dynamic>;
+      // Refusé par le serveur : il garde la clé et l'ancien contenu, un renvoi sous la même clé serait rejeté. Nouvelles clés pour le renvoi.
+      final refused = const ['to_correct', 'rejected'].contains(create.first['status']);
+      final createKey = refused ? 'decl-${_uuid.v4()}' : old['idempotency_key'];
+      if (refused) {
+        await txn.update('outbox', {'idempotency_key': 'submit-${_uuid.v4()}', 'status': 'pending', 'error': null, 'updated_at': now},
+            where: "entity_id = ? AND op_type = 'purchase_declaration.submit'", whereArgs: [id]);
+      }
       final payload = {
-        'id': id, 'idempotency_key': old['idempotency_key'], 'producer_id': producerId, 'value_chain_id': chainId, 'campaign_id': campaignId,
+        'id': id, 'idempotency_key': createKey, 'producer_id': producerId, 'value_chain_id': chainId, 'campaign_id': campaignId,
         'operation_date': date, if (bags != null) 'bags': bags, 'quantity': quantity, 'unit': unit, if (notes != null && notes.isNotEmpty) 'notes': notes,
         if (receipt != null) 'purchase_receipt_no': receipt,
       };
-      await txn.update('outbox', {'payload': jsonEncode(payload), 'status': 'pending', 'error': null, 'updated_at': now},
+      await txn.update('outbox', {'idempotency_key': createKey, 'payload': jsonEncode(payload), 'status': 'pending', 'error': null, 'updated_at': now},
           where: "entity_id = ? AND op_type = 'purchase_declaration.create'", whereArgs: [id]);
       await txn.update('outbox', {'status': 'pending', 'error': null, 'updated_at': now},
           where: "entity_id = ? AND op_type = 'purchase_declaration.submit' AND status = 'to_verify'", whereArgs: [id]);
@@ -227,7 +239,7 @@ class Repository {
   /// Connaissement de l'appareil encore modifiable : jamais reçu par le serveur (en attente d'envoi ou retenu pour vérification).
   Future<Map<String, Object?>?> editableConvoy(String? key) async {
     if (key == null || !key.startsWith('convoy-')) return null;
-    final o = await db.raw.query('outbox', where: "idempotency_key = ? AND op_type = 'convoy.create' AND status IN ('pending','to_verify')", whereArgs: [key]);
+    final o = await db.raw.query('outbox', where: "idempotency_key = ? AND op_type = 'convoy.create' AND status IN ('pending','to_verify','to_correct','rejected')", whereArgs: [key]);
     if (o.isEmpty) return null;
     try { return Map<String, Object?>.from(jsonDecode(o.first['payload'] as String) as Map); } catch (_) { return null; }
   }
@@ -235,13 +247,16 @@ class Repository {
   /// Corrige un connaissement pas encore envoyé : même clé d'envoi, nouveau contenu. Refusé s'il est déjà parti.
   Future<void> updateConvoy(String key, {String? convoyNo, required String driverName, required String truckNo, int? declaredBags, String? declaredKg, String? productId, List<String> declarationIds = const []}) async {
     if (await editableConvoy(key) == null) throw StateError('Ce connaissement a déjà été envoyé : il ne peut plus être modifié ici.');
+    final prior = await db.raw.query('outbox', columns: ['status'], where: "idempotency_key = ? AND op_type = 'convoy.create'", whereArgs: [key]);
+    final refused = const ['to_correct', 'rejected'].contains(prior.first['status']);      // refusé : nouvelle clé pour le renvoi
+    final newKey = refused ? 'convoy-${_uuid.v4()}' : key;
     final payload = {
-      'idempotency_key': key, if (convoyNo != null && convoyNo.trim().isNotEmpty) 'convoy_no': convoyNo.trim(), 'driver_name': driverName.trim(), 'truck_no': truckNo.trim(),
+      'idempotency_key': newKey, if (convoyNo != null && convoyNo.trim().isNotEmpty) 'convoy_no': convoyNo.trim(), 'driver_name': driverName.trim(), 'truck_no': truckNo.trim(),
       if (declaredBags != null) 'declared_bags': declaredBags, if (declaredKg != null && declaredKg.isNotEmpty) 'declared_kg': declaredKg,
       if (productId != null && productId.isNotEmpty) 'product_id': productId,
       if (declarationIds.isNotEmpty) 'declaration_ids': declarationIds,
     };
-    await db.raw.update('outbox', {'payload': jsonEncode(payload), 'status': 'pending', 'error': null, 'updated_at': DateTime.now().toIso8601String()},
+    await db.raw.update('outbox', {'idempotency_key': newKey, 'entity_id': newKey, 'payload': jsonEncode(payload), 'status': 'pending', 'error': null, 'updated_at': DateTime.now().toIso8601String()},
         where: "idempotency_key = ? AND op_type = 'convoy.create'", whereArgs: [key]);
   }
 
