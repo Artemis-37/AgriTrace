@@ -165,29 +165,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onRefresh: () async { await syncWithDialog(context); await _reload(); },
             child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
               for (final b in buttons) Padding(padding: const EdgeInsets.only(bottom: 12), child: b),
-              if (_items.isNotEmpty) ...[
-                Material(
-                  color: const Color(0xFFE9EEE3),
-                  child: InkWell(
-                    onTap: () => _pending + _problems > 0 ? syncWithDialog(context, submit: true) : syncWithDialog(context),
-                    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14), child: Row(children: [
-                      const Flexible(child: Text('Achats récents', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18))),
-                      const SizedBox(width: 10),
-                      CircleAvatar(radius: 16, backgroundColor: _pending + _problems > 0 ? const Color(0xFF6B73C1) : const Color(0xFF3F9B2E), child: Text('${_pending + _problems}', style: const TextStyle(color: Colors.white))),
-                      const Spacer(),
-                      Icon(_pending + _problems > 0 ? Icons.cloud_upload_outlined : Icons.cloud_done_outlined, size: 28),
-                    ])),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                for (final d in _items.take(20)) _purchaseTile(d),
-              ] else
-                const Padding(padding: EdgeInsets.all(16), child: Center(child: Text('Aucun achat.\nTirez pour synchroniser.', textAlign: TextAlign.center))),
+              ..._delegateQueue(),
             ]),
           ),
         ),
       ]),
     );
+  }
+
+  /// File d'attente du délégué, comme celle du profil terrain : seulement ce qui n'est pas encore confirmé par le serveur (achats à envoyer ou
+  /// à corriger, connaissements, photos…). Dès que la synchronisation les a fait accepter, ils disparaissent d'ici ; les achats envoyés se
+  /// retrouvent dans l'historique.
+  List<Widget> _delegateQueue() {
+    final todo = _items.where((d) => d['local_state'] != 'synced').toList();
+    final others = _pendingItems.where((it) => !it.label.startsWith('Achat')).toList();     // les achats ont leur propre ligne, plus détaillée
+    final n = _pending + _problems;
+    return [
+      Material(
+        color: const Color(0xFFE9EEE3),
+        child: InkWell(
+          onTap: () => n > 0 ? syncWithDialog(context, submit: true) : syncWithDialog(context),
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14), child: Row(children: [
+            const Flexible(child: Text('Éléments à synchroniser', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18))),
+            const SizedBox(width: 10),
+            CircleAvatar(radius: 16, backgroundColor: n > 0 ? const Color(0xFF6B73C1) : const Color(0xFF3F9B2E), child: Text('${todo.length + others.length}', style: const TextStyle(color: Colors.white))),
+            const Spacer(),
+            Icon(n > 0 ? Icons.cloud_upload_outlined : Icons.cloud_done_outlined, size: 28),
+          ])),
+        ),
+      ),
+      const SizedBox(height: 10),
+      for (final d in todo) _purchaseTile(d),
+      for (final it in others) _pendingRow(it),
+      if (todo.isEmpty && others.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('Rien à envoyer : tout est synchronisé.'))),
+    ];
   }
 
   /// Profil terrain (coach) : pas d'achats ni de connaissement, mais des relevés de parcelles et des tâches du profil.
