@@ -5,7 +5,9 @@ import '../main.dart';
 
 /// Déclaration d'un connaissement par le délégué : n° de connaissement intérieur, chauffeur, camion. Fonctionne sans réseau.
 class NewConvoyScreen extends StatefulWidget {
-  const NewConvoyScreen({super.key});
+  const NewConvoyScreen({super.key, this.editKey});
+  /// Clé d'un connaissement de l'appareil pas encore envoyé : l'écran s'ouvre pré-rempli et l'enregistrement le corrige.
+  final String? editKey;
   @override
   State<NewConvoyScreen> createState() => _NewConvoyScreenState();
 }
@@ -28,9 +30,24 @@ class _NewConvoyScreenState extends State<NewConvoyScreen> {
   @override
   void initState() {
     super.initState();
+    _loadDraft();
     _loadLinkable();
     _loadNumber();
     services.repo.products(() => services.api.get('/products')).then((p) { if (mounted) setState(() { _products = p; if (p.length == 1) _product = p.first['id'] as String?; }); });
+  }
+
+  Future<void> _loadDraft() async {
+    final k = widget.editKey;
+    if (k == null) return;
+    final p = await services.repo.editableConvoy(k);
+    if (p == null || !mounted) return;
+    setState(() {
+      _no.text = '${p['convoy_no'] ?? ''}'; _driver.text = '${p['driver_name'] ?? ''}'; _truck.text = '${p['truck_no'] ?? ''}';
+      _bags.text = p['declared_bags'] == null ? '' : '${p['declared_bags']}'; _kg.text = '${p['declared_kg'] ?? ''}';
+      _product = p['product_id'] as String?;
+      _picked..clear()..addAll(((p['declaration_ids'] as List?) ?? const []).cast<String>());
+      if ('${p['convoy_no'] ?? ''}'.isNotEmpty) _auto = false;          // numéro saisi à la main : on le garde
+    });
   }
 
   /// Aperçu du prochain numéro de connaissement (le serveur l'attribue définitivement à l'envoi).
@@ -52,7 +69,7 @@ class _NewConvoyScreenState extends State<NewConvoyScreen> {
       final r = await services.api.get('/convoys/available-declarations') as List;
       server = r.map((e) => (e as Map)['id'] as String).toSet();
     } catch (_) { /* hors connexion : liste locale */ }
-    final rows = await services.repo.linkableDeclarations(serverAvailableIds: server);
+    final rows = await services.repo.linkableDeclarations(serverAvailableIds: server, exceptConvoyKey: widget.editKey);
     if (mounted) setState(() => _linkable = rows);
   }
 
@@ -66,10 +83,19 @@ class _NewConvoyScreenState extends State<NewConvoyScreen> {
 
   Future<void> _save() async {
     setState(() => _busy = true);
-    await services.repo.queueConvoy(
-      convoyNo: _auto == true ? null : _no.text, driverName: _driver.text, truckNo: _truck.text,
-      declaredBags: int.tryParse(_bags.text.trim()), declaredKg: _kg.text.trim().replaceAll(',', '.'), productId: _product, declarationIds: _picked.toList(),
-    );
+    final k = widget.editKey;
+    final no = _auto == true ? null : _no.text;
+    final bags = int.tryParse(_bags.text.trim()), kg = _kg.text.trim().replaceAll(',', '.');
+    try {
+      if (k != null) {
+        await services.repo.updateConvoy(k, convoyNo: no, driverName: _driver.text, truckNo: _truck.text, declaredBags: bags, declaredKg: kg, productId: _product, declarationIds: _picked.toList());
+      } else {
+        await services.repo.queueConvoy(convoyNo: no, driverName: _driver.text, truckNo: _truck.text, declaredBags: bags, declaredKg: kg, productId: _product, declarationIds: _picked.toList());
+      }
+    } on StateError catch (e) {
+      if (mounted) { setState(() => _busy = false); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message))); }
+      return;
+    }
     if (!mounted) return;
     Navigator.of(context).pop();
   }
@@ -77,7 +103,7 @@ class _NewConvoyScreenState extends State<NewConvoyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Déclarer un connaissement')),
+      appBar: AppBar(title: Text(widget.editKey == null ? 'Déclarer un connaissement' : 'Modifier le connaissement')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         if (_auto == true)
           InputDecorator(
@@ -120,7 +146,7 @@ class _NewConvoyScreenState extends State<NewConvoyScreen> {
         const SizedBox(height: 12),
         TextField(controller: _kg, decoration: const InputDecoration(labelText: 'Poids annoncé en kg (facultatif)'), keyboardType: const TextInputType.numberWithOptions(decimal: true)),
         const SizedBox(height: 24),
-        FilledButton(onPressed: _valid && !_busy ? _save : null, child: const Text('Enregistrer sur l\'appareil')),
+        FilledButton(onPressed: _valid && !_busy ? _save : null, child: Text(widget.editKey == null ? 'Enregistrer sur l\'appareil' : 'Enregistrer la modification')),
         const SizedBox(height: 8),
         const Text('Le connaissement est envoyé dès que la connexion est disponible. Le magasinier le réceptionnera avec ce numéro.'),
       ]),

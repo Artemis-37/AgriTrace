@@ -273,7 +273,7 @@ export class DeclarationsController {
                 coalesce(pr.area_ha, (SELECT sum(pc.declared_area_ha) FROM parcels pc WHERE pc.producer_id = pr.id AND pc.status = 'active')) AS producer_area_ha,
                 pr.estimated_kg AS producer_estimated_kg,
                 d.value_chain_id, d.campaign_id, d.operation_date, d.bags, d.quantity, d.unit,
-                d.unit_price, d.currency, d.amount, d.status, d.status_reason, d.updated_at,
+                d.unit_price, d.currency, d.amount, d.status, d.status_reason, d.updated_at, d.created_at, d.notes,
                 d.purchase_receipt_series, d.purchase_receipt_no, d.receipt_conflict_with, d.receipt_override_by
            FROM purchase_declarations d LEFT JOIN producers pr ON pr.id = d.producer_id
           WHERE ($1::text IS NULL OR d.status = $1) AND ($2::uuid IS NULL OR d.collector_id = $2)

@@ -224,6 +224,27 @@ class Repository {
     await db.raw.insert('outbox', {'idempotency_key': key, 'op_type': 'convoy.create', 'payload': jsonEncode(payload), 'entity_id': key, 'created_at': DateTime.now().toIso8601String()});
   }
 
+  /// Connaissement de l'appareil encore modifiable : jamais reçu par le serveur (en attente d'envoi ou retenu pour vérification).
+  Future<Map<String, Object?>?> editableConvoy(String? key) async {
+    if (key == null || !key.startsWith('convoy-')) return null;
+    final o = await db.raw.query('outbox', where: "idempotency_key = ? AND op_type = 'convoy.create' AND status IN ('pending','to_verify')", whereArgs: [key]);
+    if (o.isEmpty) return null;
+    try { return Map<String, Object?>.from(jsonDecode(o.first['payload'] as String) as Map); } catch (_) { return null; }
+  }
+
+  /// Corrige un connaissement pas encore envoyé : même clé d'envoi, nouveau contenu. Refusé s'il est déjà parti.
+  Future<void> updateConvoy(String key, {String? convoyNo, required String driverName, required String truckNo, int? declaredBags, String? declaredKg, String? productId, List<String> declarationIds = const []}) async {
+    if (await editableConvoy(key) == null) throw StateError('Ce connaissement a déjà été envoyé : il ne peut plus être modifié ici.');
+    final payload = {
+      'idempotency_key': key, if (convoyNo != null && convoyNo.trim().isNotEmpty) 'convoy_no': convoyNo.trim(), 'driver_name': driverName.trim(), 'truck_no': truckNo.trim(),
+      if (declaredBags != null) 'declared_bags': declaredBags, if (declaredKg != null && declaredKg.isNotEmpty) 'declared_kg': declaredKg,
+      if (productId != null && productId.isNotEmpty) 'product_id': productId,
+      if (declarationIds.isNotEmpty) 'declaration_ids': declarationIds,
+    };
+    await db.raw.update('outbox', {'payload': jsonEncode(payload), 'status': 'pending', 'error': null, 'updated_at': DateTime.now().toIso8601String()},
+        where: "idempotency_key = ? AND op_type = 'convoy.create'", whereArgs: [key]);
+  }
+
   /// Produits actifs (cacao, café…) : lus sur le serveur, gardés en cache pour la saisie hors connexion.
   Future<List<Map<String, Object?>>> products(Future<dynamic> Function() fetch) async {
     List<dynamic>? rows;
@@ -270,12 +291,13 @@ class Repository {
 
   /// Achats que le délégué peut charger dans un connaissement : envoyés (ou en attente d'envoi) et pas déjà chargés dans un convoi de cet appareil.
   /// [serverAvailableIds] : achats que le serveur déclare libres (null hors connexion) ; un achat déjà parti sur le serveur absent de la liste est écarté.
-  Future<List<Map<String, Object?>>> linkableDeclarations({Set<String>? serverAvailableIds}) async {
+  Future<List<Map<String, Object?>>> linkableDeclarations({Set<String>? serverAvailableIds, String? exceptConvoyKey}) async {
     final rows = await db.raw.rawQuery('''
       SELECT d.*, p.last_name || ' ' || p.first_names AS producer_name FROM declarations d LEFT JOIN producers p ON p.id = d.producer_id
        WHERE d.local_state IN ('pending','synced') AND coalesce(d.status, '') NOT IN ('rejected','to_correct') ORDER BY d.operation_date DESC, d.created_at DESC LIMIT 300''');
     final used = <String>{};
     for (final o in await db.raw.query('outbox', where: "op_type = 'convoy.create' AND status NOT IN ('rejected','to_correct','conflict')")) {
+      if (o['idempotency_key'] == exceptConvoyKey) continue;          // les achats du connaissement qu'on modifie restent proposés
       final ids = (jsonDecode(o['payload'] as String) as Map)['declaration_ids'];
       if (ids is List) used.addAll(ids.cast<String>());
     }

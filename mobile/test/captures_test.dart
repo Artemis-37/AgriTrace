@@ -106,7 +106,7 @@ class _Repo extends Repository {
       ? [{'id': 'f1', 'kind': 'training', 'title': 'Agriculture régénératrice', 'data': {'participants': [{}, {}, {}]}}]
       : [];
   @override
-  Future<List<Map<String, Object?>>> linkableDeclarations({Set<String>? serverAvailableIds}) async => [];
+  Future<List<Map<String, Object?>>> linkableDeclarations({Set<String>? serverAvailableIds, String? exceptConvoyKey}) async => [];
 }
 
 Future<void> _font(String family, List<String> files) async {
